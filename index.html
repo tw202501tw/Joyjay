@@ -1,0 +1,1257 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>雲端自動計點系統 | 班級分組全自動同步</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans TC', sans-serif;
+            background: radial-gradient(circle at top left, #1e1b4b, #0f172a 45%, #020617 100%);
+            min-height: 100vh;
+            color: #f8fafc;
+            overflow-x: hidden;
+        }
+
+        .glass-panel {
+            background: rgba(30, 41, 59, 0.55);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.35);
+        }
+
+        .glass-card {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .glass-card:hover {
+            background: rgba(255, 255, 255, 0.09);
+            border-color: rgba(129, 140, 248, 0.4);
+            transform: translateY(-2px);
+        }
+
+        @keyframes floatUpFade {
+            0% { opacity: 1; transform: translateY(0) scale(1); }
+            100% { opacity: 0; transform: translateY(-35px) scale(1.25); }
+        }
+        .point-pop {
+            animation: floatUpFade 0.9s ease-out forwards;
+            pointer-events: none;
+        }
+
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.5); }
+        ::-webkit-scrollbar-thumb { background: rgba(99, 102, 241, 0.5); border-radius: 9999px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(99, 102, 241, 0.8); }
+    </style>
+</head>
+<body class="p-3 sm:p-6">
+
+    <!-- 頂部導覽與雲端自動同步狀態列 -->
+    <header class="max-w-7xl mx-auto glass-panel rounded-2xl p-4 mb-6 flex flex-col lg:flex-row items-center justify-between gap-4">
+        <div class="flex items-center gap-3 w-full lg:w-auto">
+            <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/30 shrink-0">
+                <i class="fa-solid fa-cloud-bolt text-white text-xl"></i>
+            </div>
+            <div>
+                <h1 class="text-xl sm:text-2xl font-extrabold bg-clip-text text-transparent bg-gradient-to-r from-indigo-300 via-purple-200 to-pink-300">
+                    雲端自動計點系統
+                </h1>
+                <p class="text-xs text-slate-400">每次計點免按儲存鍵 • 全自動與 Google 試算表雙向同步</p>
+            </div>
+        </div>
+
+        <!-- 同步狀態與工具列 -->
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3 w-full lg:w-auto justify-end">
+            <div id="syncStatusBadge" class="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900/70 border border-slate-700/60 text-xs font-medium">
+                <span id="syncDot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span id="syncText" class="text-slate-300">雲端自動同步已啟動</span>
+            </div>
+
+            <button onclick="openSheetModal()" class="px-3.5 py-2 rounded-xl bg-emerald-600/80 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold transition flex items-center gap-2 shadow-lg shadow-emerald-600/20">
+                <i class="fa-solid fa-link"></i>
+                <span>雲端網址設定</span>
+            </button>
+
+            <button onclick="exportCSV()" class="px-3.5 py-2 rounded-xl bg-slate-700/80 hover:bg-slate-600 text-slate-200 text-xs sm:text-sm font-semibold transition flex items-center gap-2">
+                <i class="fa-solid fa-file-excel"></i>
+                <span>匯出 CSV</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- 主內容區 -->
+    <main class="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        <!-- 左側欄：班級管理 & 快捷計點規則設定 (4 cols) -->
+        <aside class="lg:col-span-4 space-y-6">
+            
+            <!-- 1. 班級選擇與新增 (強制班級名稱必填) -->
+            <section class="glass-panel rounded-2xl p-5">
+                <div class="flex items-center justify-between mb-4">
+                    <h2 class="text-base font-bold text-indigo-300 flex items-center gap-2">
+                        <i class="fa-solid fa-chalkboard-user"></i> 班級分類管理
+                    </h2>
+                    <span id="classCountBadge" class="text-xs px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-semibold">0 班</span>
+                </div>
+
+                <div class="flex gap-2 mb-4">
+                    <input type="text" id="newClassNameInput" placeholder="輸入新班級名稱 (必填)..." 
+                        class="flex-1 bg-slate-900/70 border border-slate-700 focus:border-indigo-500 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition">
+                    <button onclick="addClass()" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold transition shrink-0 shadow-lg shadow-indigo-600/30">
+                        <i class="fa-solid fa-plus"></i> 新增班級
+                    </button>
+                </div>
+
+                <div id="classListContainer" class="flex flex-wrap gap-2 max-h-44 overflow-y-auto pr-1"></div>
+            </section>
+
+            <!-- 2. 本班專屬計點規則設定 -->
+            <section class="glass-panel rounded-2xl p-5">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-base font-bold text-purple-300 flex items-center gap-2">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i> 本班計點規則
+                    </h2>
+                    <span id="currentClassRuleTag" class="text-xs text-slate-400 truncate max-w-[140px]">未選擇班級</span>
+                </div>
+                <p class="text-xs text-slate-400 mb-3">為目前班級新增常用加減點按鈕，點擊學生即可一鍵套用並自動同步雲端。</p>
+
+                <div class="space-y-2 mb-4 bg-slate-900/40 p-3 rounded-xl border border-slate-800">
+                    <input type="text" id="ruleReasonInput" placeholder="項目名稱 (如：有做完文法)" 
+                        class="w-full bg-slate-900/80 border border-slate-700 focus:border-purple-500 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 outline-none">
+                    <div class="flex gap-2">
+                        <input type="number" id="rulePointsInput" placeholder="點數 (如：25 或 -5)" 
+                            class="flex-1 bg-slate-900/80 border border-slate-700 focus:border-purple-500 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 outline-none">
+                        <button onclick="addRule()" class="px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-sm font-bold transition shrink-0">
+                            新增規則
+                        </button>
+                    </div>
+                </div>
+
+                <div id="rulesListContainer" class="space-y-2 max-h-60 overflow-y-auto pr-1"></div>
+            </section>
+
+            <!-- 3. 即時操作紀錄 (自動同步流水帳) -->
+            <section class="glass-panel rounded-2xl p-5">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-base font-bold text-amber-300 flex items-center gap-2">
+                        <i class="fa-solid fa-clock-rotate-left"></i> 最新自動同步紀錄
+                    </h2>
+                    <button onclick="clearLogs()" class="text-xs text-slate-400 hover:text-rose-400 transition">清空顯示</button>
+                </div>
+                <div id="historyLogContainer" class="space-y-2 max-h-60 overflow-y-auto pr-1 text-xs">
+                    <p class="text-slate-500 text-center py-4">尚無計點紀錄</p>
+                </div>
+            </section>
+        </aside>
+
+        <!-- 右側欄：學生無上限管理、分組篩選與即時計點面板 (8 cols) -->
+        <section class="lg:col-span-8 space-y-6">
+
+            <!-- 新增學生面板 (強制學生姓名必填 + 自由分組) -->
+            <div class="glass-panel rounded-2xl p-5">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                    <div>
+                        <h2 class="text-lg font-bold text-white flex items-center gap-2">
+                            <i class="fa-solid fa-user-plus text-emerald-400"></i>
+                            <span>新增學生至：</span>
+                            <span id="activeClassTitle" class="text-indigo-400 underline decoration-indigo-500/50 underline-offset-4">請先建立或選擇班級</span>
+                        </h2>
+                    </div>
+                    <div class="text-xs text-slate-400">
+                        無人數上限 • 支援自由分組
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <div class="sm:col-span-5">
+                        <input type="text" id="newStudentNameInput" placeholder="學生姓名 (必填，如：王小明)" 
+                            class="w-full bg-slate-900/70 border border-slate-700 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition">
+                    </div>
+                    <div class="sm:col-span-4">
+                        <input type="text" id="newStudentGroupInput" list="existingGroupsList" placeholder="組別 (選填，如：第一組)" 
+                            class="w-full bg-slate-900/70 border border-slate-700 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition">
+                        <datalist id="existingGroupsList"></datalist>
+                    </div>
+                    <div class="sm:col-span-3">
+                        <button onclick="addStudent()" class="w-full h-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-sm font-bold transition shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-plus"></i> 加入學生
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 分組篩選、搜尋與排序工具列 -->
+            <div class="glass-panel rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+                <div id="groupFilterContainer" class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
+                    <button onclick="setGroupFilter('ALL')" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">全部組別</button>
+                </div>
+
+                <div class="flex items-center gap-2 w-full sm:w-auto">
+                    <div class="relative flex-1 sm:w-44">
+                        <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                        <input type="text" id="studentSearchInput" oninput="renderStudents()" placeholder="搜尋學生或組別..." 
+                            class="w-full bg-slate-900/70 border border-slate-700 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-indigo-500">
+                    </div>
+                    <select id="sortSelect" onchange="renderStudents()" class="bg-slate-900/70 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500">
+                        <option value="default">預設順序</option>
+                        <option value="pointsDesc">點數高 ➔ 低</option>
+                        <option value="pointsAsc">點數低 ➔ 高</option>
+                        <option value="group">依組別排列</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- 組別總分統計橫幅 -->
+            <div id="groupSummaryBar" class="hidden grid-cols-2 sm:grid-cols-4 gap-3"></div>
+
+            <!-- 學生卡片網格 -->
+            <div id="studentsGrid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+
+        </section>
+    </main>
+
+    <!-- 彈窗 1：學生專屬計點操作視窗 -->
+    <div id="pointModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+        <div class="glass-panel rounded-3xl max-w-lg w-full p-6 border border-indigo-500/30 shadow-2xl transform transition-all">
+            <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-700/70">
+                <div>
+                    <span id="modalStudentGroup" class="text-xs px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-semibold">未分組</span>
+                    <h3 id="modalStudentName" class="text-2xl font-black text-white mt-1">學生姓名</h3>
+                </div>
+                <div class="text-right">
+                    <div class="text-xs text-slate-400">目前總點數</div>
+                    <div id="modalStudentCurrentPoints" class="text-3xl font-black text-amber-400">0</div>
+                </div>
+            </div>
+
+            <div class="mb-5">
+                <label class="block text-xs font-bold text-purple-300 uppercase tracking-wider mb-2">
+                    <i class="fa-solid fa-bolt"></i> 快捷計點方法 (點擊立即自動更新)
+                </label>
+                <div id="modalRulesGrid" class="grid grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1"></div>
+            </div>
+
+            <div class="bg-slate-900/60 p-4 rounded-2xl border border-slate-700/80 mb-5">
+                <label class="block text-xs font-bold text-emerald-300 uppercase tracking-wider mb-2">
+                    <i class="fa-solid fa-pen-to-square"></i> 直接輸入點數 (不用先新增規則，原因可選填)
+                </label>
+                <div class="space-y-3">
+                    <div class="flex gap-2">
+                        <input type="number" id="directPointsInput" placeholder="輸入點數 (如：10 或 -5)" 
+                            class="flex-1 bg-slate-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-base font-bold text-white placeholder-slate-500 outline-none">
+                        <div class="flex gap-1">
+                            <button onclick="quickFillDirect(1)" class="px-2.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-bold">+1</button>
+                            <button onclick="quickFillDirect(5)" class="px-2.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-bold">+5</button>
+                            <button onclick="quickFillDirect(10)" class="px-2.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 text-xs font-bold">+10</button>
+                        </div>
+                    </div>
+                    <input type="text" id="directReasonInput" placeholder="原因 (選填，不打也沒關係)" 
+                        class="w-full bg-slate-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-3.5 py-2 text-sm text-white placeholder-slate-500 outline-none">
+                    <button onclick="submitDirectPoints()" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold text-sm shadow-lg shadow-indigo-600/30 transition">
+                        確認送出並自動同步雲端
+                    </button>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-between pt-2">
+                <button onclick="editStudentInfo()" class="text-xs text-slate-400 hover:text-indigo-300 flex items-center gap-1">
+                    <i class="fa-solid fa-user-pen"></i> 修改姓名/組別
+                </button>
+                <button onclick="closePointModal()" class="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold transition">
+                    關閉視窗
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 彈窗 2：雲端網址設定 -->
+    <div id="sheetModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/85 backdrop-blur-md p-4 overflow-y-auto">
+        <div class="glass-panel rounded-3xl max-w-xl w-full p-6 border border-emerald-500/30 shadow-2xl my-8">
+            <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-700">
+                <h3 class="text-xl font-black text-emerald-300 flex items-center gap-2">
+                    <i class="fa-solid fa-cloud"></i> 雲端自動同步網址設定
+                </h3>
+                <button onclick="closeSheetModal()" class="text-slate-400 hover:text-white text-xl">&times;</button>
+            </div>
+
+            <div class="space-y-4 text-sm text-slate-300">
+                <p class="text-xs text-slate-300 leading-relaxed bg-slate-900/70 p-3.5 rounded-xl border border-slate-700/80">
+                    系統已預設綁定您的 Google Apps Script 網頁應用程式網址。每次加減點或新增學生，都會在背景全自動同步，不需按任何儲存按鍵。
+                </p>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1.5">Google Apps Script 網頁應用程式網址：</label>
+                    <input type="url" id="googleSheetUrlInput" placeholder="https://script.google.com/macros/s/.../exec" 
+                        class="w-full bg-slate-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-600 outline-none">
+                </div>
+
+                <div class="flex justify-end gap-2 pt-2">
+                    <button onclick="closeSheetModal()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold">取消</button>
+                    <button onclick="saveGoogleSheetUrl()" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-600/30">
+                        儲存並立即全自動同步
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 自訂 Toast -->
+    <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- 自訂確認視窗 -->
+    <div id="customConfirmModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
+        <div class="glass-panel rounded-2xl max-w-sm w-full p-5 border border-rose-500/30 shadow-2xl">
+            <h4 id="confirmTitle" class="text-lg font-bold text-white mb-2">確認操作</h4>
+            <p id="confirmMessage" class="text-sm text-slate-300 mb-5">確定要執行此操作嗎？</p>
+            <div class="flex justify-end gap-2">
+                <button id="confirmCancelBtn" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold">取消</button>
+                <button id="confirmOkBtn" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">確定執行</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. 沙盒安全防護盾 (safeStorage)
+        // ==========================================
+        const memoryFallback = {};
+        const safeStorage = {
+            getItem(key) {
+                try {
+                    return window.localStorage.getItem(key);
+                } catch (e) {
+                    return memoryFallback[key] || null;
+                }
+            },
+            setItem(key, val) {
+                try {
+                    window.localStorage.setItem(key, val);
+                } catch (e) {
+                    memoryFallback[key] = val;
+                }
+            }
+        };
+
+        // ==========================================
+        // 2. Web Audio API 清脆音效引擎
+        // ==========================================
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function playSound(type) {
+            try {
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+
+                const now = audioCtx.currentTime;
+                if (type === 'plus') {
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(587.33, now);
+                    osc.frequency.exponentialRampToValueAtTime(880, now + 0.12);
+                    gain.gain.setValueAtTime(0.2, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.35);
+                    osc.start(now);
+                    osc.stop(now + 0.35);
+                } else if (type === 'minus') {
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(330, now);
+                    osc.frequency.linearRampToValueAtTime(220, now + 0.25);
+                    gain.gain.setValueAtTime(0.2, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+                    osc.start(now);
+                    osc.stop(now + 0.3);
+                } else {
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(520, now);
+                    gain.gain.setValueAtTime(0.08, now);
+                    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+                    osc.start(now);
+                    osc.stop(now + 0.08);
+                }
+            } catch (e) {}
+        }
+
+        // ==========================================
+        // 3. 系統核心狀態與預設雲端網址
+        // ==========================================
+        const DEFAULT_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycby3rUIPnuBfrOTui-QJq9ZHMuwRC6UgZyCbTOYNFpmtk1UGEQSY0ulaB5dEENLOcAwo/exec';
+        const STORAGE_KEY = 'cloud_auto_points_system_v1';
+
+        let appState = {
+            googleSheetUrl: DEFAULT_WEB_APP_URL,
+            activeClassId: 'cls_demo_1',
+            activeGroupFilter: 'ALL',
+            classes: [
+                {
+                    id: 'cls_demo_1',
+                    name: '八年級A班',
+                    rules: [
+                        { id: 'r_1', reason: '有做完文法', points: 25 },
+                        { id: 'r_2', reason: '課堂積極回答', points: 10 },
+                        { id: 'r_3', reason: '未帶課本', points: -5 }
+                    ],
+                    students: []
+                }
+            ],
+            logs: []
+        };
+
+        let currentTargetStudentId = null;
+        let syncQueue = [];
+        let isSyncing = false;
+
+        function loadState() {
+            const raw = safeStorage.getItem(STORAGE_KEY);
+            if (raw) {
+                try {
+                    const parsed = JSON.parse(raw);
+                    appState = {
+                        ...appState,
+                        ...parsed,
+                        googleSheetUrl: parsed.googleSheetUrl || DEFAULT_WEB_APP_URL,
+                        classes: Array.isArray(parsed.classes) ? parsed.classes : appState.classes,
+                        logs: Array.isArray(parsed.logs) ? parsed.logs : []
+                    };
+                } catch (e) {
+                    console.warn('讀取本機資料失敗:', e);
+                }
+            }
+            if (!appState.activeClassId && appState.classes.length > 0) {
+                appState.activeClassId = appState.classes[0].id;
+            }
+            updateSyncBadgeUI();
+        }
+
+        function saveState() {
+            safeStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+        }
+
+        function updateSyncBadgeUI(status = 'idle', customText = '') {
+            const dot = document.getElementById('syncDot');
+            const text = document.getElementById('syncText');
+            if (!appState.googleSheetUrl) {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400';
+                text.textContent = '尚未設定雲端網址 (本機儲存中)';
+                return;
+            }
+            if (status === 'syncing') {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-sky-400 animate-ping';
+                text.textContent = customText || '正在全自動同步雲端...';
+            } else if (status === 'error') {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500';
+                text.textContent = customText || '雲端連線重試中...';
+            } else {
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+                text.textContent = customText || '雲端全自動同步已啟動 ✓';
+            }
+        }
+
+        // ==========================================
+        // 4. 全自動雙向同步引擎 (開啟自動下載 + 計點自動上傳)
+        // ==========================================
+        async function autoPullFromGoogleSheet(silent = true) {
+            if (!appState.googleSheetUrl) return;
+            updateSyncBadgeUI('syncing', '正在自動下載最新雲端資料...');
+            try {
+                const res = await fetch(appState.googleSheetUrl);
+                const data = await res.json();
+                if (data && data.status === 'success' && Array.isArray(data.students)) {
+                    if (data.students.length > 0) {
+                        const classMap = {};
+                        appState.classes.forEach(c => { classMap[c.name] = c; });
+
+                        data.students.forEach((row, idx) => {
+                            const cName = String(row.className || '').trim();
+                            const sName = String(row.studentName || '').trim();
+                            if (!cName || !sName) return;
+
+                            if (!classMap[cName]) {
+                                classMap[cName] = {
+                                    id: 'cls_' + Date.now() + '_' + idx,
+                                    name: cName,
+                                    rules: [
+                                        { id: 'r_' + Date.now() + '_1', reason: '有做完文法', points: 25 },
+                                        { id: 'r_' + Date.now() + '_2', reason: '表現優良', points: 10 }
+                                    ],
+                                    students: []
+                                };
+                                appState.classes.push(classMap[cName]);
+                            }
+
+                            const targetCls = classMap[cName];
+                            const existingStu = targetCls.students.find(s => s.name === sName);
+                            if (existingStu) {
+                                existingStu.group = row.group || '未分組';
+                                existingStu.points = Number(row.totalPoints) || 0;
+                            } else {
+                                targetCls.students.push({
+                                    id: 'stu_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).substr(2, 3),
+                                    name: sName,
+                                    group: row.group || '未分組',
+                                    points: Number(row.totalPoints) || 0
+                                });
+                            }
+                        });
+
+                        if (!appState.activeClassId && appState.classes.length > 0) {
+                            appState.activeClassId = appState.classes[0].id;
+                        }
+                        saveState();
+                        renderAll();
+                    }
+                    updateSyncBadgeUI('success', `全自動同步已啟動 (${new Date().toLocaleTimeString('zh-TW', {hour12:false})}) ✓`);
+                    if (!silent) showToast('✅ 已與雲端完成全自動同步！', 'success');
+                }
+            } catch (e) {
+                console.warn('自動同步讀取異常:', e);
+                updateSyncBadgeUI('error', '雲端自動重連中...');
+                setTimeout(() => autoPullFromGoogleSheet(true), 8000);
+            }
+        }
+
+        function triggerAutoSync(payload) {
+            if (!appState.googleSheetUrl) return;
+            syncQueue.push(payload);
+            processSyncQueue();
+        }
+
+        async function processSyncQueue() {
+            if (isSyncing || syncQueue.length === 0 || !appState.googleSheetUrl) return;
+            isSyncing = true;
+            const currentPayload = syncQueue[0];
+            updateSyncBadgeUI('syncing', '正在自動寫入雲端...');
+
+            try {
+                await fetch(appState.googleSheetUrl, {
+                    method: 'POST',
+                    mode: 'no-cors',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify(currentPayload)
+                });
+                syncQueue.shift();
+                updateSyncBadgeUI('success', `已自動同步 (${new Date().toLocaleTimeString('zh-TW', {hour12:false})}) ✓`);
+            } catch (err) {
+                console.warn('自動同步寫入失敗，5秒後重試:', err);
+                updateSyncBadgeUI('error', '同步重試中...');
+                isSyncing = false;
+                setTimeout(processSyncQueue, 5000);
+                return;
+            }
+
+            isSyncing = false;
+            if (syncQueue.length > 0) {
+                processSyncQueue();
+            }
+        }
+
+        function syncAllNowIfConnected() {
+            if (!appState.googleSheetUrl) return;
+            const allStudents = [];
+            appState.classes.forEach(c => {
+                c.students.forEach(s => {
+                    allStudents.push({
+                        className: c.name,
+                        group: s.group || '未分組',
+                        studentName: s.name,
+                        totalPoints: s.points
+                    });
+                });
+            });
+            triggerAutoSync({
+                action: 'FULL_SYNC',
+                timestamp: new Date().toLocaleString('zh-TW', { hour12: false }),
+                summary: allStudents
+            });
+        }
+
+        // ==========================================
+        // 5. 班級管理 (強制班級名稱必填)
+        // ==========================================
+        function getActiveClass() {
+            return appState.classes.find(c => c.id === appState.activeClassId) || null;
+        }
+
+        function addClass() {
+            const input = document.getElementById('newClassNameInput');
+            const name = input.value.trim();
+            if (!name) {
+                showToast('⚠️ 班級名稱一定要打喔！請輸入班級名稱。', 'error');
+                input.focus();
+                return;
+            }
+            if (appState.classes.some(c => c.name === name)) {
+                showToast('這個班級名稱已經存在囉！', 'error');
+                return;
+            }
+
+            const newClass = {
+                id: 'cls_' + Date.now(),
+                name: name,
+                rules: [
+                    { id: 'r_' + Date.now() + '_1', reason: '有做完文法', points: 25 },
+                    { id: 'r_' + Date.now() + '_2', reason: '表現優良', points: 10 }
+                ],
+                students: []
+            };
+            appState.classes.push(newClass);
+            appState.activeClassId = newClass.id;
+            appState.activeGroupFilter = 'ALL';
+            input.value = '';
+            saveState();
+            playSound('click');
+            renderAll();
+            showToast(`已建立班級「${name}」`, 'success');
+        }
+
+        function selectClass(classId) {
+            appState.activeClassId = classId;
+            appState.activeGroupFilter = 'ALL';
+            saveState();
+            playSound('click');
+            renderAll();
+        }
+
+        function deleteClass(classId, e) {
+            e.stopPropagation();
+            const target = appState.classes.find(c => c.id === classId);
+            if (!target) return;
+            openConfirm(`刪除班級「${target.name}」`, '確定要刪除此班級與班上所有學生點數資料嗎？', () => {
+                appState.classes = appState.classes.filter(c => c.id !== classId);
+                if (appState.activeClassId === classId) {
+                    appState.activeClassId = appState.classes.length > 0 ? appState.classes[0].id : null;
+                }
+                saveState();
+                renderAll();
+                syncAllNowIfConnected();
+                showToast(`已刪除班級「${target.name}」`, 'info');
+            });
+        }
+
+        // ==========================================
+        // 6. 班級專屬計點規則管理
+        // ==========================================
+        function addRule() {
+            const cls = getActiveClass();
+            if (!cls) {
+                showToast('請先建立或選擇一個班級！', 'error');
+                return;
+            }
+            const reasonInput = document.getElementById('ruleReasonInput');
+            const pointsInput = document.getElementById('rulePointsInput');
+            const reason = reasonInput.value.trim();
+            const points = parseInt(pointsInput.value, 10);
+
+            if (!reason) {
+                showToast('請輸入計點項目名稱（例如：有做完文法）', 'error');
+                reasonInput.focus();
+                return;
+            }
+            if (isNaN(points) || points === 0) {
+                showToast('請輸入有效的點數（不可為 0）', 'error');
+                pointsInput.focus();
+                return;
+            }
+
+            cls.rules.push({
+                id: 'rule_' + Date.now(),
+                reason: reason,
+                points: points
+            });
+            reasonInput.value = '';
+            pointsInput.value = '';
+            saveState();
+            playSound('click');
+            renderRules();
+            showToast(`已新增規則：${reason} (${points > 0 ? '+' + points : points}點)`, 'success');
+        }
+
+        function deleteRule(ruleId) {
+            const cls = getActiveClass();
+            if (!cls) return;
+            cls.rules = cls.rules.filter(r => r.id !== ruleId);
+            saveState();
+            renderRules();
+        }
+
+        // ==========================================
+        // 7. 學生管理 (無上限人數、強制姓名必填、自由分組)
+        // ==========================================
+        function addStudent() {
+            const cls = getActiveClass();
+            if (!cls) {
+                showToast('⚠️ 請先在左側建立或選擇一個班級！', 'error');
+                return;
+            }
+            const nameInput = document.getElementById('newStudentNameInput');
+            const groupInput = document.getElementById('newStudentGroupInput');
+            const name = nameInput.value.trim();
+            const group = groupInput.value.trim() || '未分組';
+
+            if (!name) {
+                showToast('⚠️ 每個學生也一定要打名字喔！請輸入學生姓名。', 'error');
+                nameInput.focus();
+                return;
+            }
+
+            const newStudent = {
+                id: 'stu_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+                name: name,
+                group: group,
+                points: 0
+            };
+
+            cls.students.push(newStudent);
+            nameInput.value = '';
+            saveState();
+            playSound('click');
+            renderStudents();
+            syncAllNowIfConnected();
+            showToast(`已將「${name}」(${group}) 加入 ${cls.name} 並自動同步`, 'success');
+        }
+
+        function deleteStudent(studentId, e) {
+            e.stopPropagation();
+            const cls = getActiveClass();
+            if (!cls) return;
+            const stu = cls.students.find(s => s.id === studentId);
+            if (!stu) return;
+
+            openConfirm(`移除學生「${stu.name}」`, `確定要從「${cls.name}」移除 ${stu.name} 嗎？`, () => {
+                cls.students = cls.students.filter(s => s.id !== studentId);
+                saveState();
+                renderStudents();
+                syncAllNowIfConnected();
+                showToast(`已移除學生「${stu.name}」`, 'info');
+            });
+        }
+
+        // ==========================================
+        // 8. 核心計點與全自動同步
+        // ==========================================
+        function applyPointsToStudent(studentId, deltaPoints, reasonText) {
+            const cls = getActiveClass();
+            if (!cls) return;
+            const stu = cls.students.find(s => s.id === studentId);
+            if (!stu) return;
+
+            const pts = parseInt(deltaPoints, 10);
+            if (isNaN(pts) || pts === 0) return;
+
+            stu.points += pts;
+            const finalReason = reasonText && reasonText.trim() !== '' ? reasonText.trim() : '直接加減點';
+            const nowStr = new Date().toLocaleString('zh-TW', { hour12: false });
+
+            appState.logs.unshift({
+                id: 'log_' + Date.now(),
+                time: nowStr,
+                className: cls.name,
+                group: stu.group || '未分組',
+                studentName: stu.name,
+                delta: pts,
+                total: stu.points,
+                reason: finalReason
+            });
+            if (appState.logs.length > 80) appState.logs.pop();
+
+            saveState();
+            playSound(pts > 0 ? 'plus' : 'minus');
+            renderStudents();
+            renderLogs();
+
+            if (currentTargetStudentId === studentId) {
+                document.getElementById('modalStudentCurrentPoints').textContent = stu.points;
+            }
+
+            triggerCardPopEffect(studentId, pts);
+
+            const allSummary = [];
+            appState.classes.forEach(c => {
+                c.students.forEach(s => {
+                    allSummary.push({
+                        className: c.name,
+                        group: s.group || '未分組',
+                        studentName: s.name,
+                        totalPoints: s.points
+                    });
+                });
+            });
+
+            triggerAutoSync({
+                action: 'ADD_POINT',
+                timestamp: nowStr,
+                className: cls.name,
+                group: stu.group || '未分組',
+                studentName: stu.name,
+                delta: pts,
+                totalPoints: stu.points,
+                reason: finalReason,
+                summary: allSummary
+            });
+        }
+
+        function triggerCardPopEffect(studentId, pts) {
+            const card = document.getElementById(`student-card-${studentId}`);
+            if (!card) return;
+            const pop = document.createElement('div');
+            pop.className = `point-pop absolute top-3 right-4 font-black text-xl z-20 ${pts > 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+            pop.textContent = pts > 0 ? `+${pts}` : `${pts}`;
+            card.appendChild(pop);
+            setTimeout(() => pop.remove(), 950);
+        }
+
+        // ==========================================
+        // 9. 計點彈窗控制
+        // ==========================================
+        function openPointModal(studentId) {
+            const cls = getActiveClass();
+            if (!cls) return;
+            const stu = cls.students.find(s => s.id === studentId);
+            if (!stu) return;
+
+            currentTargetStudentId = studentId;
+            document.getElementById('modalStudentName').textContent = stu.name;
+            document.getElementById('modalStudentGroup').textContent = stu.group || '未分組';
+            document.getElementById('modalStudentCurrentPoints').textContent = stu.points;
+            document.getElementById('directPointsInput').value = '';
+            document.getElementById('directReasonInput').value = '';
+
+            const grid = document.getElementById('modalRulesGrid');
+            if (cls.rules.length === 0) {
+                grid.innerHTML = `<p class="col-span-2 text-xs text-slate-500 py-2">本班尚未建立快捷規則，可直接在下方輸入點數。</p>`;
+            } else {
+                grid.innerHTML = cls.rules.map(r => {
+                    const isPos = r.points > 0;
+                    return `
+                        <button onclick="applyRuleFromModal(${r.points}, '${escapeHtml(r.reason)}')" 
+                            class="p-2.5 rounded-xl border text-left transition flex items-center justify-between gap-2 ${isPos ? 'bg-emerald-500/15 border-emerald-500/40 hover:bg-emerald-500/25 text-emerald-200' : 'bg-rose-500/15 border-rose-500/40 hover:bg-rose-500/25 text-rose-200'}">
+                            <span class="text-xs font-semibold truncate">${escapeHtml(r.reason)}</span>
+                            <span class="text-sm font-black shrink-0 ${isPos ? 'text-emerald-400' : 'text-rose-400'}">${isPos ? '+' + r.points : r.points}</span>
+                        </button>
+                    `;
+                }).join('');
+            }
+
+            const modal = document.getElementById('pointModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closePointModal() {
+            currentTargetStudentId = null;
+            const modal = document.getElementById('pointModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function applyRuleFromModal(points, reason) {
+            if (!currentTargetStudentId) return;
+            applyPointsToStudent(currentTargetStudentId, points, reason);
+        }
+
+        function quickFillDirect(val) {
+            const input = document.getElementById('directPointsInput');
+            const current = parseInt(input.value, 10) || 0;
+            input.value = current + val;
+        }
+
+        function submitDirectPoints() {
+            if (!currentTargetStudentId) return;
+            const ptsInput = document.getElementById('directPointsInput');
+            const reasonInput = document.getElementById('directReasonInput');
+            const pts = parseInt(ptsInput.value, 10);
+
+            if (isNaN(pts) || pts === 0) {
+                showToast('請輸入要加減的點數（例如：15 或 -5）', 'error');
+                ptsInput.focus();
+                return;
+            }
+
+            applyPointsToStudent(currentTargetStudentId, pts, reasonInput.value);
+            ptsInput.value = '';
+            reasonInput.value = '';
+        }
+
+        function editStudentInfo() {
+            const cls = getActiveClass();
+            if (!cls || !currentTargetStudentId) return;
+            const stu = cls.students.find(s => s.id === currentTargetStudentId);
+            if (!stu) return;
+
+            const newName = prompt('修改學生姓名 (必填)：', stu.name);
+            if (newName === null) return;
+            if (!newName.trim()) {
+                showToast('學生姓名不可為空白！', 'error');
+                return;
+            }
+            const newGroup = prompt('修改組別 (留空則為未分組)：', stu.group === '未分組' ? '' : stu.group);
+            if (newGroup === null) return;
+
+            stu.name = newName.trim();
+            stu.group = newGroup.trim() || '未分組';
+            saveState();
+            renderStudents();
+            document.getElementById('modalStudentName').textContent = stu.name;
+            document.getElementById('modalStudentGroup').textContent = stu.group;
+            syncAllNowIfConnected();
+            showToast('已更新學生資料並自動同步！', 'success');
+        }
+
+        // ==========================================
+        // 10. 畫面渲染引擎
+        // ==========================================
+        function renderAll() {
+            renderClasses();
+            renderRules();
+            renderStudents();
+            renderLogs();
+        }
+
+        function renderClasses() {
+            const container = document.getElementById('classListContainer');
+            document.getElementById('classCountBadge').textContent = `${appState.classes.length} 班`;
+            const activeCls = getActiveClass();
+            document.getElementById('activeClassTitle').textContent = activeCls ? activeCls.name : '請先建立或選擇班級';
+            document.getElementById('currentClassRuleTag').textContent = activeCls ? activeCls.name : '未選擇';
+
+            if (appState.classes.length === 0) {
+                container.innerHTML = `<p class="text-xs text-slate-500 py-2">尚未建立任何班級，請在上方輸入班級名稱。</p>`;
+                return;
+            }
+
+            container.innerHTML = appState.classes.map(cls => {
+                const isActive = cls.id === appState.activeClassId;
+                return `
+                    <div onclick="selectClass('${cls.id}')" 
+                        class="cursor-pointer px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition border ${isActive ? 'bg-indigo-600 border-indigo-400 text-white shadow-lg shadow-indigo-600/30' : 'bg-slate-800/70 border-slate-700 text-slate-300 hover:bg-slate-700'}">
+                        <span>${escapeHtml(cls.name)}</span>
+                        <span class="px-1.5 py-0.2 rounded-md text-[10px] ${isActive ? 'bg-indigo-800 text-indigo-200' : 'bg-slate-900 text-slate-400'}">${cls.students.length}人</span>
+                        <button onclick="deleteClass('${cls.id}', event)" class="ml-1 text-slate-400 hover:text-rose-300 transition" title="刪除班級">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderRules() {
+            const container = document.getElementById('rulesListContainer');
+            const cls = getActiveClass();
+            if (!cls || cls.rules.length === 0) {
+                container.innerHTML = `<p class="text-xs text-slate-500 text-center py-3">此班級尚無預設規則</p>`;
+                return;
+            }
+
+            container.innerHTML = cls.rules.map(rule => {
+                const isPos = rule.points > 0;
+                return `
+                    <div class="flex items-center justify-between bg-slate-900/60 border border-slate-800 px-3 py-2 rounded-xl">
+                        <span class="text-xs font-medium text-slate-200 truncate pr-2">${escapeHtml(rule.reason)}</span>
+                        <div class="flex items-center gap-2 shrink-0">
+                            <span class="text-xs font-black px-2 py-0.5 rounded-md ${isPos ? 'bg-emerald-500/20 text-emerald-400' : 'bg-rose-500/20 text-rose-400'}">
+                                ${isPos ? '+' + rule.points : rule.points} 點
+                            </span>
+                            <button onclick="deleteRule('${rule.id}')" class="text-slate-500 hover:text-rose-400 text-xs transition">
+                                <i class="fa-solid fa-trash-can"></i>
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function setGroupFilter(groupName) {
+            appState.activeGroupFilter = groupName;
+            renderStudents();
+        }
+
+        function renderStudents() {
+            const cls = getActiveClass();
+            const grid = document.getElementById('studentsGrid');
+            const filterContainer = document.getElementById('groupFilterContainer');
+            const datalist = document.getElementById('existingGroupsList');
+            const summaryBar = document.getElementById('groupSummaryBar');
+
+            if (!cls) {
+                grid.innerHTML = `<div class="col-span-full glass-panel rounded-2xl p-10 text-center text-slate-400">請先在左側建立並選擇一個班級</div>`;
+                return;
+            }
+
+            const groupTotals = {};
+            cls.students.forEach(s => {
+                const g = s.group || '未分組';
+                groupTotals[g] = (groupTotals[g] || 0) + s.points;
+            });
+            const groups = Object.keys(groupTotals);
+
+            datalist.innerHTML = groups.filter(g => g !== '未分組').map(g => `<option value="${escapeHtml(g)}">`).join('');
+
+            if (appState.activeGroupFilter !== 'ALL' && !groups.includes(appState.activeGroupFilter)) {
+                appState.activeGroupFilter = 'ALL';
+            }
+            let filterHtml = `<button onclick="setGroupFilter('ALL')" class="px-3 py-1.5 rounded-lg text-xs font-bold transition ${appState.activeGroupFilter === 'ALL' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">全部 (${cls.students.length})</button>`;
+            groups.forEach(g => {
+                const count = cls.students.filter(s => (s.group || '未分組') === g).length;
+                const active = appState.activeGroupFilter === g;
+                filterHtml += `<button onclick="setGroupFilter('${escapeHtml(g)}')" class="px-3 py-1.5 rounded-lg text-xs font-bold transition ${active ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">${escapeHtml(g)} (${count})</button>`;
+            });
+            filterContainer.innerHTML = filterHtml;
+
+            const realGroups = groups.filter(g => g !== '未分組');
+            if (realGroups.length > 0) {
+                summaryBar.classList.remove('hidden');
+                summaryBar.classList.add('grid');
+                summaryBar.innerHTML = realGroups.map(g => `
+                    <div class="glass-card rounded-xl p-3 flex items-center justify-between border-l-4 border-indigo-500">
+                        <span class="text-xs font-bold text-slate-300 truncate">${escapeHtml(g)}</span>
+                        <span class="text-base font-black text-indigo-300">${groupTotals[g]} <span class="text-[10px] font-normal text-slate-400">點</span></span>
+                    </div>
+                `).join('');
+            } else {
+                summaryBar.classList.add('hidden');
+                summaryBar.classList.remove('grid');
+            }
+
+            const keyword = document.getElementById('studentSearchInput').value.trim().toLowerCase();
+            const sortBy = document.getElementById('sortSelect').value;
+
+            let filtered = cls.students.filter(s => {
+                const g = s.group || '未分組';
+                const matchGroup = appState.activeGroupFilter === 'ALL' || g === appState.activeGroupFilter;
+                const matchKey = !keyword || s.name.toLowerCase().includes(keyword) || g.toLowerCase().includes(keyword);
+                return matchGroup && matchKey;
+            });
+
+            if (sortBy === 'pointsDesc') {
+                filtered.sort((a, b) => b.points - a.points);
+            } else if (sortBy === 'pointsAsc') {
+                filtered.sort((a, b) => a.points - b.points);
+            } else if (sortBy === 'group') {
+                filtered.sort((a, b) => (a.group || '未分組').localeCompare(b.group || '未分組', 'zh-TW'));
+            }
+
+            if (filtered.length === 0) {
+                grid.innerHTML = `<div class="col-span-full glass-panel rounded-2xl p-10 text-center text-slate-400">目前沒有符合條件的學生，請在上方新增學生！</div>`;
+                return;
+            }
+
+            grid.innerHTML = filtered.map(stu => {
+                const topRule = cls.rules[0];
+                return `
+                    <div id="student-card-${stu.id}" onclick="openPointModal('${stu.id}')" 
+                        class="glass-card rounded-2xl p-4 cursor-pointer relative overflow-hidden group flex flex-col justify-between">
+                        
+                        <div class="flex items-start justify-between gap-2 mb-3">
+                            <div>
+                                <span class="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 mb-1">
+                                    ${escapeHtml(stu.group || '未分組')}
+                                </span>
+                                <h3 class="text-lg font-extrabold text-white group-hover:text-indigo-300 transition">${escapeHtml(stu.name)}</h3>
+                            </div>
+                            <button onclick="deleteStudent('${stu.id}', event)" class="text-slate-600 hover:text-rose-400 p-1 transition" title="刪除學生">
+                                <i class="fa-solid fa-trash-can text-xs"></i>
+                            </button>
+                        </div>
+
+                        <div class="flex items-end justify-between mt-2 pt-3 border-t border-slate-700/50">
+                            <div>
+                                <div class="text-[11px] text-slate-400">累積總點數</div>
+                                <div class="text-3xl font-black ${stu.points >= 0 ? 'text-amber-400' : 'text-rose-400'} tracking-tight">
+                                    ${stu.points}
+                                </div>
+                            </div>
+
+                            <div class="flex items-center gap-1.5" onclick="event.stopPropagation()">
+                                ${topRule ? `
+                                    <button onclick="applyPointsToStudent('${stu.id}', ${topRule.points}, '${escapeHtml(topRule.reason)}')" 
+                                        class="px-2.5 py-1.5 rounded-xl bg-emerald-600/80 hover:bg-emerald-500 text-white text-xs font-bold shadow transition" title="${escapeHtml(topRule.reason)}">
+                                        ${topRule.points > 0 ? '+' + topRule.points : topRule.points}
+                                    </button>
+                                ` : ''}
+                                <button onclick="openPointModal('${stu.id}')" 
+                                    class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow transition">
+                                    計點
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderLogs() {
+            const container = document.getElementById('historyLogContainer');
+            if (appState.logs.length === 0) {
+                container.innerHTML = `<p class="text-slate-500 text-center py-4">尚無計點紀錄</p>`;
+                return;
+            }
+            container.innerHTML = appState.logs.map(log => {
+                const isPos = log.delta > 0;
+                return `
+                    <div class="bg-slate-900/60 border border-slate-800/90 rounded-xl p-2.5 flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                            <div class="font-bold text-slate-200 truncate">
+                                <span class="text-indigo-400">[${escapeHtml(log.className)}]</span> ${escapeHtml(log.studentName)}
+                            </div>
+                            <div class="text-[11px] text-slate-400 truncate">${escapeHtml(log.reason)} • ${log.time.split(' ')[1] || log.time}</div>
+                        </div>
+                        <div class="text-right shrink-0">
+                            <div class="font-black ${isPos ? 'text-emerald-400' : 'text-rose-400'}">${isPos ? '+' + log.delta : log.delta}</div>
+                            <div class="text-[10px] text-slate-500">總計 ${log.total}</div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function clearLogs() {
+            appState.logs = [];
+            saveState();
+            renderLogs();
+        }
+
+        // ==========================================
+        // 11. 雲端網址設定與 CSV 匯出
+        // ==========================================
+        function openSheetModal() {
+            document.getElementById('googleSheetUrlInput').value = appState.googleSheetUrl || DEFAULT_WEB_APP_URL;
+            const modal = document.getElementById('sheetModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeSheetModal() {
+            const modal = document.getElementById('sheetModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function saveGoogleSheetUrl() {
+            const url = document.getElementById('googleSheetUrlInput').value.trim() || DEFAULT_WEB_APP_URL;
+            appState.googleSheetUrl = url;
+            saveState();
+            updateSyncBadgeUI();
+            closeSheetModal();
+            showToast('已儲存雲端網址，開始全自動同步！', 'success');
+            autoPullFromGoogleSheet(false);
+        }
+
+        function exportCSV() {
+            let csv = '\uFEFF班級名稱,組別,學生姓名,目前累積總點數\n';
+            appState.classes.forEach(cls => {
+                cls.students.forEach(stu => {
+                    csv += `"${cls.name.replace(/"/g, '""')}","${(stu.group || '未分組').replace(/"/g, '""')}","${stu.name.replace(/"/g, '""')}",${stu.points}\n`;
+                });
+            });
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `雲端自動計點總表_${new Date().toISOString().slice(0,10)}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('已匯出 Excel (CSV) 檔案！', 'success');
+        }
+
+        // ==========================================
+        // 12. UI 輔助工具
+        // ==========================================
+        function showToast(msg, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            const colors = {
+                success: 'bg-emerald-600/95 border-emerald-400 text-white',
+                error: 'bg-rose-600/95 border-rose-400 text-white',
+                info: 'bg-slate-800/95 border-slate-600 text-slate-100'
+            };
+            toast.className = `px-4 py-3 rounded-xl border shadow-xl text-xs font-bold backdrop-blur-md transition-all transform translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+            toast.textContent = msg;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        function openConfirm(title, message, onConfirm) {
+            const modal = document.getElementById('customConfirmModal');
+            document.getElementById('confirmTitle').textContent = title;
+            document.getElementById('confirmMessage').textContent = message;
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+
+            const okBtn = document.getElementById('confirmOkBtn');
+            const cancelBtn = document.getElementById('confirmCancelBtn');
+
+            const cleanup = () => {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+                okBtn.onclick = null;
+                cancelBtn.onclick = null;
+            };
+
+            okBtn.onclick = () => { cleanup(); onConfirm(); };
+            cancelBtn.onclick = cleanup;
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        document.getElementById('newClassNameInput').addEventListener('keypress', e => { if (e.key === 'Enter') addClass(); });
+        document.getElementById('newStudentNameInput').addEventListener('keypress', e => { if (e.key === 'Enter') addStudent(); });
+        document.getElementById('newStudentGroupInput').addEventListener('keypress', e => { if (e.key === 'Enter') addStudent(); });
+        document.getElementById('rulePointsInput').addEventListener('keypress', e => { if (e.key === 'Enter') addRule(); });
+
+        window.addClass = addClass;
+        window.selectClass = selectClass;
+        window.deleteClass = deleteClass;
+        window.addRule = addRule;
+        window.deleteRule = deleteRule;
+        window.addStudent = addStudent;
+        window.deleteStudent = deleteStudent;
+        window.setGroupFilter = setGroupFilter;
+        window.renderStudents = renderStudents;
+        window.openPointModal = openPointModal;
+        window.closePointModal = closePointModal;
+        window.applyPointsToStudent = applyPointsToStudent;
+        window.applyRuleFromModal = applyRuleFromModal;
+        window.quickFillDirect = quickFillDirect;
+        window.submitDirectPoints = submitDirectPoints;
+        window.editStudentInfo = editStudentInfo;
+        window.openSheetModal = openSheetModal;
+        window.closeSheetModal = closeSheetModal;
+        window.saveGoogleSheetUrl = saveGoogleSheetUrl;
+        window.exportCSV = exportCSV;
+        window.clearLogs = clearLogs;
+
+        window.onload = () => {
+            loadState();
+            renderAll();
+            if (appState.googleSheetUrl) {
+                autoPullFromGoogleSheet(true);
+            }
+        };
+    </script>
+</body>
+</html>
